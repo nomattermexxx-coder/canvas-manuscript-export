@@ -1,0 +1,58 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>Text Compare · 두 글 비교</title><style>:root{color-scheme:light dark;font:16px/1.5 system-ui}body{margin:auto;padding:1rem;max-width:960px}main{display:grid;gap:1rem}.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}.editor{display:grid;gap:.4rem}textarea{min-height:175px;white-space:pre;overflow:auto;padding:.5rem;font:14px monospace}button,input{font:inherit}button{min-height:44px}.result{font:14px/1.6 monospace;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}.line{display:block;padding:2px 5px}.plus{background:#39784b33}.minus{background:#a9454533}.line b{margin-right:.7rem}[role=status]{min-height:1.5em}</style><main>
+<h1>두 글 비교 / Text Compare</h1><p>두 버전을 붙여 넣거나 UTF-8 TXT·MD 파일을 여세요. 비교는 이 브라우저 안에서만 합니다. / Paste both versions or open UTF-8 TXT or MD files. Nothing is uploaded.</p>
+<div class="pair"><div class="editor"><label for="old">이전 / Before</label><textarea id="old" spellcheck="false"></textarea><input type="file" id="old-file" accept=".txt,.md,.markdown,text/plain,text/markdown" aria-label="이전 파일 / Before file"></div><div class="editor"><label for="new">이후 / After</label><textarea id="new" spellcheck="false"></textarea><input type="file" id="new-file" accept=".txt,.md,.markdown,text/plain,text/markdown" aria-label="이후 파일 / After file"></div></div>
+<div><button type="button" id="compare">비교 / Compare</button> <label><input type="checkbox" id="marks"> 공백 표시 / Show whitespace</label></div>
+<p id="status" role="status"></p><div class="result" id="result" aria-label="변경된 줄 / Changed lines"></div>
+<details><summary>비교 방식 / How it compares</summary><p>줄 단위로 비교하며 띄어쓰기·탭·줄 끝 공백을 구분합니다. CRLF·CR·LF는 같은 줄바꿈으로 처리합니다. 마지막 줄바꿈의 유무도 별도로 비교합니다. 가장자리의 같은 줄은 접고 변경된 줄만 펼칩니다.</p><p>Line-level comparison preserves spaces and tabs. CRLF, CR and LF count as the same newline; a final newline is checked separately. Only changed lines are displayed. The browser strips an initial UTF-8 BOM. Very large change regions stop with a clear error rather than returning an approximation.</p></details></main><script>
+"use strict";
+const MAXBYTES=4*1024*1024,MAXLINES=150000,MAXCELLS=2500000,MAXDISPLAY=5000;
+const norm=s=>s.replace(/\r\n|\r/g,"\n");
+function diff(a,b){
+ const split=t=>{if(t==="")return {lines:[],end:false};const lines=norm(t).split("\n"),end=lines.at(-1)==="";if(end)lines.pop();return {lines,end};};
+ const A=split(a),B=split(b),x=A.lines,y=B.lines;
+ if(x.length>MAXLINES||y.length>MAXLINES)throw Error("각 문서 150,000줄까지 비교합니다. / Up to 150,000 lines per document.");
+ let prefix=0,suffix=0;
+ while(prefix<x.length&&prefix<y.length&&x[prefix]===y[prefix])prefix++;
+ while(suffix<x.length-prefix&&suffix<y.length-prefix&&x[x.length-1-suffix]===y[y.length-1-suffix])suffix++;
+ let n=x.length-prefix-suffix,m=y.length-prefix-suffix;
+ if(n&&m&&(n+1)*(m+1)>MAXCELLS)throw Error("바뀐 구간이 너무 큽니다. 구간을 나눠 비교해 주세요. / Changed region too large; split the documents and compare again.");
+ const stride=m+1,d=n&&m?new Uint32Array((n+1)*stride):[];
+ if(n&&m)for(let i=n-1;i>=0;i--)for(let j=m-1;j>=0;j--)d[i*stride+j]=x[prefix+i]===y[prefix+j]?d[(i+1)*stride+j+1]+1:Math.max(d[(i+1)*stride+j],d[i*stride+j+1]);
+ const items=[];let added=0,removed=0,i=0,j=0;
+ if(n&&m)while(i<n&&j<m){if(x[prefix+i]===y[prefix+j]){i++;j++;continue;}if(d[(i+1)*stride+j]>=d[i*stride+j+1]){if(items.length<MAXDISPLAY)items.push(["-",prefix+i+1,x[prefix+i]]);removed++;i++;}else{if(items.length<MAXDISPLAY)items.push(["+",prefix+j+1,y[prefix+j]]);added++;j++;}}
+ while(i<n){if(items.length<MAXDISPLAY)items.push(["-",prefix+i+1,x[prefix+i]]);removed++;i++;}
+ while(j<m){if(items.length<MAXDISPLAY)items.push(["+",prefix+j+1,y[prefix+j]]);added++;j++;}
+ return {items,added,removed,beforeEnd:A.end,afterEnd:B.end};
+}
+const $=s=>document.querySelector(s);let last=null;const loading=new Set();
+const ready=(id)=>{loading.delete(id);$("#compare").disabled=loading.size>0;};
+const stale=()=>{last=null;$("#result").replaceChildren();$("#status").textContent="변경됨 · 다시 비교하세요 / Edited · compare again";};
+for(const id of ["old","new"]){
+ const area=$("#"+id);let rev=0;area.addEventListener("input",()=>{rev++;ready(id);stale();});
+ $("#"+id+"-file").addEventListener("change",async e=>{
+  const f=e.target.files?.[0];if(!f)return;const token=++rev;e.target.value="";loading.add(id);stale();$("#compare").disabled=true;
+  try{if(f.size>MAXBYTES)throw Error("파일 제한 / File limit: 4 MiB");
+   const value=new TextDecoder("utf-8",{fatal:true}).decode(await f.arrayBuffer());if(token!==rev)return;area.value=value;stale();
+  }catch(err){if(token===rev)$("#status").textContent="파일을 열지 못했어요. 이전 입력은 유지했습니다. / Could not open file. Previous text was retained: "+err.message;}finally{if(token===rev)ready(id);}
+ });
+}
+function show(){
+ if(!last)return;
+ const {items,added,removed,beforeEnd,afterEnd}=last, ending=beforeEnd!==afterEnd;
+ const headline=added||removed||ending?"추가 / Added: "+added+" · 삭제 / Removed: "+removed:"변경 없음 / No differences";
+ $("#status").textContent=headline+(ending?(afterEnd?" · 마지막 줄바꿈 추가 / Final newline added":" · 마지막 줄바꿈 제거 / Final newline removed"):"")+(added+removed>MAXDISPLAY?" · 처음 5,000개만 표시, 합계는 전체 / Showing the first 5,000 changes; totals are complete":"");
+ const fragment=document.createDocumentFragment(),marks=$("#marks").checked;
+ let shown=0;for(const [change,num,value] of items){
+  if(shown+value.length>2000000){$("#status").textContent+=" · 표시 길이 제한 / Preview size limit";break;}shown+=value.length;
+  const line=document.createElement("span"),label=document.createElement("b");line.className="line "+(change==="+"?"plus":"minus");label.textContent=change+" "+num;
+  line.append(label,marks?value.replace(/ /g,"·").replace(/\t/g,"→    "):value);fragment.append(line);
+ }
+ $("#result").replaceChildren(fragment);
+}
+$("#compare").onclick=()=>{try{
+ const a=$("#old").value,b=$("#new").value;
+ if(a.length>MAXBYTES||b.length>MAXBYTES)throw Error("붙여넣기 제한 / Paste limit: 4 million characters");
+ last=diff(a,b);show();
+ }catch(err){last=null;$("#result").replaceChildren();$("#status").textContent=err.message;}};
+$("#marks").onchange=show;
+</script></html>

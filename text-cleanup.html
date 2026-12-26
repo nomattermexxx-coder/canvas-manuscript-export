@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; base-uri 'none'; form-action 'none';">
+<title>붙여넣은 글 정리 / Text Cleanup</title>
+<style>
+:root{color-scheme:light dark;--ink:#202930;--base:#f5f6f8;--panel:#fff;--line:#d5dce2;--sub:#4d5b63;--accent:#215c4c;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--ink:#e9eff0;--base:#141c23;--panel:#202a32;--line:#3e4a53;--sub:#adbbc3;--accent:#b5dfcb;--on:#113027}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--base);color:var(--ink);font:1rem/1.55 system-ui,sans-serif}
+main{max-width:75rem;margin:auto;padding:clamp(1rem,4vw,3rem)}
+header,.actions,.options{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+h1{font-size:clamp(1.65rem,4vw,2.55rem);margin:0}
+p{margin:.35rem 0 .85rem;color:var(--sub)}
+fieldset{border:1px solid var(--line);border-radius:.6rem;padding:.55rem .85rem .8rem;margin:.8rem 0 1rem;background:var(--panel)}
+legend{font-weight:650;padding:0 .35rem}
+.options{justify-content:start;gap:.35rem 1.3rem}
+.options label{display:inline-flex;gap:.4rem;align-items:center;min-height:2.6rem}
+input[type=checkbox]{inline-size:1.05rem;block-size:1.05rem;accent-color:var(--accent);margin:0}
+.panes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
+@media(max-width:48rem){.panes{grid-template-columns:1fr}textarea{min-height:12rem}}
+.pane label{font-weight:680;display:block;margin-bottom:.35rem}
+textarea{width:100%;min-height:17rem;resize:vertical;border:1px solid var(--line);border-radius:.6rem;background:var(--panel);color:var(--ink);font:inherit;padding:.8rem}
+button,select{font:inherit;min-height:2.7rem;border:1px solid var(--line);border-radius:.4rem;background:var(--panel);color:var(--ink);padding:.4rem .75rem}
+button{cursor:pointer}
+button.primary{background:var(--accent);color:var(--on);border-color:var(--accent)}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:.18rem solid var(--accent);outline-offset:.15rem}
+.actions{justify-content:flex-start;gap:.5rem;margin-top:.65rem}
+#status{min-height:1.55rem}
+small{font-size:.875rem;color:var(--sub)}
+kbd{font:inherit;font-size:.875rem}
+</style>
+</head>
+<body>
+<main>
+<header><h1 data-i="heading">붙여넣은 글 정리</h1><select id="language" aria-label="언어 / Language"><option value="ko">한국어</option><option value="en">English</option></select></header>
+<p data-i="intro">PDF, 슬라이드, 이메일에서 복사한 글을 정리해요. 글은 브라우저 밖으로 보내지 않아요.</p>
+<fieldset>
+<legend data-i="operations">정리할 항목</legend>
+<div class="options">
+<label><input id="trim" type="checkbox" checked><span data-i="trim">줄 끝 공백 지우기</span></label>
+<label><input id="blank" type="checkbox" checked><span data-i="blank">연속 빈 줄은 한 줄로</span></label>
+<label><input id="join" type="checkbox"><span data-i="join">문단 안의 줄 이어 붙이기</span></label>
+</div>
+<small data-i="caution">줄 이어 붙이기는 문단 사이 빈 줄과 알아볼 수 있는 제목·목록·코드를 그대로 둬요. 모든 제목이나 의도한 줄바꿈을 알아보지는 못해요.</small>
+</fieldset>
+<div class="panes">
+<div class="pane"><label for="source" data-i="source">원본</label><textarea id="source" spellcheck="false" placeholder="여기에 글을 붙여넣으세요."></textarea></div>
+<div class="pane"><label for="output" data-i="output">미리보기</label><textarea id="output" readonly spellcheck="false"></textarea></div>
+</div>
+<div class="actions"><button id="copy" class="primary" type="button" data-i="copy" disabled>정리한 글 복사</button><button id="download" type="button" data-i="download" disabled>텍스트 저장 (.txt)</button><small><kbd>Ctrl / ⌘ + Enter</kbd><span data-i="shortcut">로 복사</span></small></div>
+<p id="status" role="status"></p>
+</main>
+<script>
+'use strict';
+const marker = /^ {0,3}(\x60{3,}|~{3,})(.*)$/;
+const indented = /^(?: {4}|\t)\S|^(?: {4}|\t)[ \t]+\S/;
+const empty = /^[ \t]*$/;
+const hardBreak = /(?: {2,}|\\)$/;
+const special = /^ {0,3}(?:#{1,6}(?:[ \t]+|$)|(?:[-*+]|[0-9]{1,9}[.)])[ \t]+|>|[|]|(?:[-*_][ \t]*){3,}$|(?:={2,}|-{2,})[ \t]*$)/;
+function normalize(raw, flags) {
+  if (!raw || !(flags.trim || flags.blank || flags.join)) return raw;
+  const sep = raw.match(/\r\n|\n|\r/)?.[0] || '\n';
+  const lines = raw.split(/\r\n|\n|\r/).map(v => ({v,code:false,hard:hardBreak.test(v)}));
+  let fence = null;
+  for (const line of lines) {
+    const f = line.v.match(marker);
+    if (fence) {
+      line.code = true;
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length && /^[ \t]*$/.test(f[2])) fence = null;
+    } else if (f && (f[1][0] !== '\x60' || !f[2].includes('\x60'))) {
+      line.code = true;
+      fence = f[1];
+    } else if (indented.test(line.v)) line.code = true;
+  }
+  for (let i = 0; i < lines.length;) {
+    if (!empty.test(lines[i].v)) { i++; continue; }
+    const start = i;
+    while (i < lines.length && empty.test(lines[i].v)) i++;
+    if (start > 0 && lines[start-1].code && i < lines.length && lines[i].code) {
+      for (let at = start; at < i; at++) lines[at].code = true;
+    }
+  }
+  if (flags.trim) for (const line of lines) if (!line.code) line.v = line.v.replace(/[ \t]+$/, '');
+  const out = [];
+  let prev = null, blankRun = 0;
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i];
+    if (line.code || empty.test(line.v)) {
+      if (line.code || !flags.blank || blankRun < 1 || i === lines.length - 1) out.push(line.v);
+      blankRun = line.code ? 0 : blankRun + 1;
+      prev = null;
+      i++;
+      continue;
+    }
+    let end = i + 1;
+    while (end < lines.length && !lines[end].code && !empty.test(lines[end].v)) end++;
+    const block = lines.slice(i,end);
+    // A marked list, quoted email, or table may contain unmarked continuation
+    // lines. Preserve its entire block rather than corrupt its structure.
+    const structured = block.some(x => /^ {0,3}(?:>|[|]|(?:[-*+]|[0-9]{1,9}[.)])[ \t]+)/.test(x.v));
+    for (let j = 0; j < block.length; j++) {
+      const cur = block[j];
+      const next = block[j+1];
+      const t = cur.v.trim();
+      const heading = special.test(cur.v) || /^[^:]{1,35}:\s*$/.test(t) ||
+        /^[A-Z][A-Z0-9 &\/-]{2,40}$/.test(t) ||
+        !!(next && /^ {0,3}(?:={2,}|-{2,})[ \t]*$/.test(next.v)) ||
+        !!(j === 0 && next && t.length <= 18 && next.v.trim().length >= t.length * 1.65 && !/[.!?。？！]$/.test(t));
+      if (flags.join && !structured && prev && !prev.heading && !prev.hard && !heading && !cur.hard) {
+        out[out.length-1] = out[out.length-1].replace(/[ \t]+$/, '') + ' ' + cur.v.replace(/^[ \t]+/, '');
+      } else out.push(cur.v);
+      prev = {heading,hard:cur.hard};
+    }
+    blankRun = 0;
+    prev = null;
+    i = end;
+  }
+  return out.join(sep);
+}
+const words = {
+  ko:{heading:'붙여넣은 글 정리',intro:'PDF, 슬라이드, 이메일에서 복사한 글을 정리해요. 글은 브라우저 밖으로 보내지 않아요.',operations:'정리할 항목',trim:'줄 끝 공백 지우기',blank:'연속 빈 줄은 한 줄로',join:'문단 안의 줄 이어 붙이기',caution:'줄 이어 붙이기는 문단 사이 빈 줄과 알아볼 수 있는 제목·목록·코드를 그대로 둬요. 모든 제목이나 의도한 줄바꿈을 알아보지는 못해요.',source:'원본',output:'미리보기',copy:'정리한 글 복사',download:'텍스트 저장 (.txt)',shortcut:'로 복사',placeholder:'여기에 글을 붙여넣으세요.',copied:'정리한 글을 복사했어요.',select:'자동 복사를 할 수 없어 미리보기 글을 선택했어요. Ctrl / ⌘ + C로 복사하세요.',ready:'미리보기를 갱신했어요. 원본은 바뀌지 않았어요.',nochange:'현재 선택한 옵션으로 바뀌는 부분이 없어요.'},
+  en:{heading:'Clean Up Pasted Text',intro:'Tidy text copied from a PDF, slide, or email. Your text stays in this browser.',operations:'Cleanup options',trim:'Remove trailing spaces',blank:'Reduce consecutive blank lines to one',join:'Join wrapped lines within paragraphs',caution:'Joining keeps paragraph breaks and recognizable headings, lists, and code. It cannot tell which unmarked breaks are intentional.',source:'Original',output:'Preview',copy:'Copy cleaned text',download:'Save text (.txt)',shortcut:' to copy',placeholder:'Paste your text here.',copied:'Cleaned text copied.',select:'Automatic copying was unavailable. The preview is selected; press Ctrl / ⌘ + C to copy it.',ready:'Preview updated. Your original is unchanged.',nochange:'The selected options made no changes.'}
+};
+const el = id => document.getElementById(id);
+const source=el('source'), output=el('output'), copy=el('copy'), download=el('download'), status=el('status'), language=el('language');
+const flags=()=>({trim:el('trim').checked,blank:el('blank').checked,join:el('join').checked});
+let lang=/^ko(?:-|$)/i.test(navigator.language)?'ko':'en', renderTask;
+const t = k => words[lang][k];
+const render = () => {
+  clearTimeout(renderTask);
+  output.value = normalize(source.value,flags());
+  copy.disabled = download.disabled = !output.value;
+  status.textContent = source.value ? t(output.value===source.value?'nochange':'ready') : '';
+};
+const queueRender = () => { clearTimeout(renderTask); renderTask = setTimeout(render,90); };
+const translate = () => {
+  document.documentElement.lang=lang;
+  document.title=t('heading');
+  document.querySelectorAll('[data-i]').forEach(n=>n.textContent=t(n.dataset.i));
+  source.placeholder=t('placeholder');
+  render();
+};
+language.value=lang;
+language.addEventListener('change',()=>{lang=language.value==='ko'?'ko':'en';translate();});
+source.addEventListener('input',queueRender);
+['trim','blank','join'].forEach(id=>el(id).addEventListener('change',render));
+async function copyOutput(){
+  render();
+  if(!output.value)return;
+  try{await navigator.clipboard.writeText(output.value);status.textContent=t('copied');}
+  catch(_){output.focus();output.select();status.textContent=t('select');}
+}
+copy.addEventListener('click',copyOutput);
+download.addEventListener('click',()=>{
+  render();if(!output.value)return;
+  const url=URL.createObjectURL(new Blob([output.value],{type:'text/plain;charset=utf-8'}));
+  const a=document.createElement('a');a.href=url;a.download='cleaned-text.txt';a.hidden=true;
+  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),3000);
+});
+document.addEventListener('keydown',e=>{if(!e.isComposing&&(e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();copyOutput();}});
+translate();
+</script>
+</body>
+</html>

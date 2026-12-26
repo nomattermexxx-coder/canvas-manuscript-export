@@ -1,4 +1,16 @@
-# Canvas Manuscript Export
+# Local Writing Tools · 브라우저에서 쓰는 글 도구
+
+| Tool | When to use it |
+| --- | --- |
+| [Text Compare · 두 글 비교](text-compare.html) | Find added and removed lines in two drafts. Paste text or open UTF-8 TXT/Markdown. |
+| [Text Cleanup · 줄바꿈 정리](text-cleanup.html) | Clean pasted text from PDFs, slides, or email. Preview first, then copy or download. Joining wrapped lines is optional. |
+| [Canvas Manuscript Export · 캔버스 원고 변환](index.html) | Turn selected text cards in a JSON Canvas into one ordered Markdown document. |
+
+**Use offline:** choose **Code → Download ZIP** on GitHub, unzip it, then open the relevant HTML file in your browser. The links above show source code on GitHub. No account, plugin, external AI, or upload is needed to run the tools.
+
+**오프라인 사용:** GitHub 상단 **Code → Download ZIP**으로 받고 압축을 푼 뒤 원하는 HTML 파일을 브라우저로 여세요. 표의 링크는 소스 코드로 연결됩니다. 도구를 쓸 때 가입, 플러그인, 외부 AI, 파일 업로드가 필요 없습니다.
+
+## Canvas Manuscript Export
 
 Open `index.html` in a modern browser, even offline. Pick `example.canvas` or your own UTF-8 JSON Canvas file. Keep the desired text cards checked, use the arrows to adjust their order, review the preview, and save Markdown. Default ordering is top to bottom by card origin, then left to right at the same height; arrows and groups do not determine order. The converter joins checked Markdown text with two line breaks. It does not read vault files, follow links, retain input after the page closes, or upload anything. Max source size 16 MiB and 10,000 nodes. Preview is shortened for large drafts; export is not. No Obsidian installation required.
 
