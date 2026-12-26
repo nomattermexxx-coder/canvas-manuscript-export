@@ -1,0 +1,47 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>Canvas Manuscript Export</title><style>
+:root{color-scheme:light dark;font:16px system-ui;line-height:1.5}body{max-width:760px;margin:2rem auto;padding:0 1rem}h1{margin-bottom:0}p{max-width:65ch}button,input{font:inherit}button{min-height:44px;padding:.35rem .65rem}li{padding:.5rem;border-bottom:1px solid #8885;overflow-wrap:anywhere}li span{display:block;white-space:pre-wrap}li button{margin:.15rem}pre{padding:1rem;background:#8882;white-space:pre-wrap;overflow-wrap:anywhere}#status{min-height:1.7em}</style><main>
+<h1>Canvas Manuscript Export</h1><p>.canvas의 텍스트 카드만 읽습니다. 순서를 바꾸고 필요한 카드를 선택한 뒤 Markdown을 저장하세요. 파일·링크·그룹은 읽거나 열지 않습니다.</p><p>Open a JSON Canvas file, select and order its text cards, then save Markdown. File, link and group contents are not opened. Nothing leaves this device.</p>
+<label>캔버스 파일 / Canvas file <input id="pick" type="file" accept=".canvas,application/json"></label>
+<p id="status" role="status" aria-live="polite"></p><ol id="cards"></ol><button id="download" disabled>Markdown 저장 / Save Markdown</button><details><summary>미리보기 / Preview</summary><pre id="preview"></pre></details>
+</main><script>
+"use strict";
+const $=s=>document.querySelector(s);
+const CAP=16*1024*1024, MAX=10000;
+function parseCanvas(raw){
+ const root=JSON.parse(raw.replace(/^\uFEFF/,""));if(!root||typeof root!=="object"||Array.isArray(root)||!Array.isArray(root.nodes)||root.nodes.length>MAX||("edges" in root&&!Array.isArray(root.edges)))throw Error("지원하지 않는 Canvas / Invalid Canvas (max 10,000 nodes)");
+ const ids=new Set(),rows=[];let skipped=0;
+ for(const [index,n] of root.nodes.entries()){
+  if(!n||typeof n.id!=="string"||!n.id||ids.has(n.id)||!["text","file","link","group"].includes(n.type)||!Number.isSafeInteger(n.x)||!Number.isSafeInteger(n.y))throw Error("잘못된 카드 / Invalid or duplicate node "+(index+1));
+  ids.add(n.id);if(n.type!=="text"){skipped++;continue;}
+  if(typeof n.text!=="string")throw Error("잘못된 텍스트 / Invalid text node "+(index+1));
+  rows.push({id:n.id,x:n.x,y:n.y,index,text:n.text,on:n.text.trim().length>0});
+ }
+ rows.sort((a,b)=>a.y-b.y||a.x-b.x||a.index-b.index);return {rows,skipped};
+}
+function manuscript(rows){return rows.filter(x=>x.on).map(x=>x.text).join("\n\n");}
+let rows=[],name="manuscript",ticket=0,ready=false;
+function draw(focus=null){
+ const cards=$("#cards");cards.replaceChildren();
+ rows.forEach((n,i)=>{
+  const item=document.createElement("li"), desc=document.createElement("span"), check=document.createElement("input"), label=document.createElement("label");
+  const labelText=n.text.split(/\r?\n/).find(s=>s.trim())||"(빈 카드 / Empty card)";
+  desc.textContent=Array.from(labelText).slice(0,125).join("");
+  check.type="checkbox";check.checked=n.on;check.dataset.key="check-"+n.index;check.setAttribute("aria-label","카드 "+(i+1)+" 포함 / Include card "+(i+1));
+  check.onchange=()=>{n.on=check.checked;output();};label.append(check," 포함 / Include");item.append(desc,label);
+  for(const delta of [-1,1]){const button=document.createElement("button");button.type="button";button.dataset.key=delta+"-"+n.index;button.textContent=delta<0?"↑ 위 / Up":"↓ 아래 / Down";button.setAttribute("aria-label",button.textContent+" · "+(i+1));button.disabled=i+delta<0||i+delta>=rows.length;button.onclick=()=>{[rows[i],rows[i+delta]]=[rows[i+delta],rows[i]];draw(button.dataset.key);};item.append(button);}
+  cards.append(item);
+ });output();
+ if(focus){const items=[...cards.querySelectorAll("[data-key]")];(items.find(b=>b.dataset.key===focus&&!b.disabled)||items.find(b=>b.dataset.key==="check-"+focus.split("-").pop()))?.focus();}
+}
+function output(){const result=manuscript(rows);$("#preview").textContent=Array.from(result.slice(0,16004)).slice(0,16000).join("")+(result.length>16004?"\n[… preview shortened]":"");$("#download").disabled=!ready||!result;}
+$("#pick").onchange=async(e)=>{
+ const f=e.target.files?.[0];if(!f)return;const rev=++ticket;e.target.value="";ready=false;output();
+ try{
+  if(f.size>CAP)throw Error("파일 제한 / File limit: 16 MiB");
+  const {rows:next,skipped}=parseCanvas(new TextDecoder("utf-8",{fatal:true}).decode(await f.arrayBuffer()));
+  if(rev!==ticket)return;rows=next;ready=true;name=f.name.replace(/\.canvas$/i,"").replace(/[<>:"/\\|?*\u0000-\u001F]/g,"_")||"manuscript";
+  draw();$("#status").textContent="텍스트 / Text: "+rows.length+" · 제외 / Skipped: "+skipped+" · 위→아래, 같은 높이는 왼쪽→오른쪽 / Top to bottom, then left to right.";
+ }catch(err){if(rev===ticket){ready=rows.length>0;output();$("#status").textContent="불러오기 실패 / Import failed: "+err.message+(ready?" · 이전 파일 유지 / Previous file retained: "+name:"");}}
+};
+$("#download").onclick=()=>{if(!ready)return;const url=URL.createObjectURL(new Blob([manuscript(rows)],{type:"text/markdown;charset=utf-8"}));const a=document.createElement("a");a.href=url;a.download=name+".md";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+</script></html>
